@@ -1219,12 +1219,23 @@
 
   let lastUpdate = null;
 
+  const UPDATE_URLS = [
+    'data/version.json',
+    'https://raw.githubusercontent.com/thalesjoanderson1-rgb/BRASA/main/data/version.json',
+  ];
+
   async function checkUpdate(silent) {
     let info = null;
-    try {
-      const r = await fetch(url('data/version.json') + '?t=' + Date.now(), { cache: 'no-store' });
-      if (r.ok) info = await r.json();
-    } catch { /* offline */ }
+
+    for (const candidate of UPDATE_URLS) {
+      try {
+        const target = /^https?:/i.test(candidate) ? candidate : url(candidate);
+        const r = await fetch(target + (target.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+        if (!r.ok) continue;
+        info = await r.json();
+        if (info && info.version) break;
+      } catch { /* tenta o próximo */ }
+    }
 
     if (!info || !info.version) {
       if (!silent) toast(isEN() ? 'Could not check for updates' : 'Não consegui verificar atualizações');
