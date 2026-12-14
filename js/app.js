@@ -1232,7 +1232,7 @@
         const target = /^https?:/i.test(candidate) ? candidate : url(candidate);
         const r = await fetch(target + (target.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
         if (!r.ok) continue;
-        info = await r.json();
+        info = JSON.parse((await r.text()).replace(/^\uFEFF/, ''));
         if (info && info.version) break;
       } catch { /* tenta o próximo */ }
     }
