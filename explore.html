@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#08080c" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>BRASA · Explorar</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308080c'/%3E%3Ctext x='16' y='23' font-family='Arial,sans-serif' font-size='20' font-weight='bold' fill='%23ff4438' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="stylesheet" href="css/browse.css" />
+</head>
+<body>
+
+<div class="wrap">
+
+  <header class="top">
+    <a class="logo" href="index.html">BRASA<i>.</i></a>
+    <a class="app-link" href="index.html">
+      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+      Abrir app
+    </a>
+  </header>
+
+  <section class="hero">
+    <p class="kicker">Explorar</p>
+    <h1>Todo o catálogo,<br />por nome.</h1>
+    <p class="hero-sub">
+      <b id="sum-videos">�·</b> vídeos
+      <span class="dot">·</span> <b id="sum-models">�·</b> modelos
+      <span class="dot">·</span> <b id="sum-cats">�·</b> categorias
+      <span class="dot">·</span> média <b id="sum-avg">�·</b>
+    </p>
+  </section>
+
+  <div class="controls" id="controls">
+    <div class="search">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 4a6 6 0 1 0 3.9 10.5l4.3 4.3 1.4-1.4-4.3-4.3A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>
+      <input id="q" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+             placeholder="Buscar modelo, categoria ou título⬦" aria-label="Buscar por nome" />
+      <button class="clear" id="clear" type="button" aria-label="Limpar busca" hidden>�</button>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Seções">
+      <button class="tab on" type="button" role="tab" data-tab="modelos" aria-selected="true">
+        Modelos <span class="n" id="n-modelos">�·</span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="categorias" aria-selected="false">
+        Categorias <span class="n" id="n-categorias">�·</span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="titulos" aria-selected="false">
+        Títulos <span class="n" id="n-titulos">�·</span>
+      </button>
+    </div>
+
+    <nav class="alpha" id="alpha" aria-label="Índice alfabético"></nav>
+  </div>
+
+  <main class="view" id="view"></main>
+
+  <footer class="foot">
+    <span id="foot-info">Índice local · sem frameworks</span>
+    <button class="to-top" id="to-top" type="button" hidden>Voltar ao topo � </button>
+  </footer>
+
+</div>
+
+<script src="js/browse.js"></script>
+</body>
+</html>

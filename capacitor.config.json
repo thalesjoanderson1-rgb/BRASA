@@ -1,0 +1,11 @@
+{
+  "appId": "com.nyx.nova",
+  "appName": "BRASA",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

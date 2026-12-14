@@ -1,0 +1,25 @@
+# dependências e builds
+node_modules/
+dist/
+www/
+
+# android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+
+# catálogo e mídia (ficam fora do repo: pesam GB)
+assets/thumbs/
+data/*.json
+!data/version.json
+.cache/
+
+# ferramentas de teste
+qa/
+*.log
+
+# apk
+*.apk

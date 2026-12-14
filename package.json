@@ -1,0 +1,22 @@
+{
+  "name": "nova",
+  "version": "1.0.0",
+  "description": "NOVA - app VOD",
+  "scripts": {
+    "web": "node server.mjs",
+    "sync": "node tools/sync-www.mjs",
+    "scrape": "node scraper/scrape.mjs",
+    "apk": "node tools/sync-www.mjs && npx cap copy android && cd android && gradlew.bat assembleDebug"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/app": "^6.0.3",
+    "@capacitor/cli": "^6.2.4",
+    "@capacitor/core": "^6.2.4",
+    "sharp": "^0.35.6"
+  }
+}
