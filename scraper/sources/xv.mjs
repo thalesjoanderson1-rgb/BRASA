@@ -108,8 +108,15 @@ async function phaseStreams(items) {
 
   await pool(pending, 14, async (it) => {
     const html = await getText(it.link, HEAD);
-    const m = html && /video-player-d\.php\?id=([0-9a-f-]{36})/i.exec(html);
-    cache[it.id] = m ? m[1] : '';
+    if (!html) { cache[it.id] = ''; return; }
+
+    const player = /video-player-d\.php\?id=([0-9a-f-]{36})/i.exec(html);
+    const alt = /choramais\.com\/play\.php\?id=([0-9a-f-]{36})/i.exec(html);
+
+    if (player) cache[it.id] = player[1];
+    else if (alt) cache[it.id] = `mp4:https://vazounudes.net/vids/${alt[1]}/play_480p.mp4`;
+    else cache[it.id] = '';
+
     if (++sinceSave >= 500) await save();
   }, 'streams');
 
@@ -165,7 +172,7 @@ async function phaseDead(streams) {
   const durations = await readJSON(F_DUR, {});
   const dead = await readJSON(F_DEAD, {});
   const pending = Object.entries(streams)
-    .filter(([, uuid]) => uuid && !durations[uuid] && !dead[uuid]);
+    .filter(([, uuid]) => uuid && !String(uuid).startsWith('mp4:') && !durations[uuid] && !dead[uuid]);
   if (!pending.length) {
     console.log(`  streams mortos em cache: ${Object.keys(dead).length}`);
     return dead;
@@ -283,7 +290,7 @@ export async function build() {
       models: it.models || [],
       tags: it.tags || [],
       primary: genres[0] || 'Geral',
-      play: `/hls/${uuid}/playlist.m3u8`,
+      play: streams[it.id].startsWith('mp4:') ? streams[it.id].slice(4) : `/hls/${uuid}/playlist.m3u8`,
     };
     if (dead[uuid]) { flaggedDead++; continue; }
     items.push(item);

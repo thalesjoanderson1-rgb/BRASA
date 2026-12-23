@@ -23,3 +23,7 @@ qa/
 
 # apk
 *.apk
+
+# folhas de capa geradas
+thumbs-sheets/
+thumbs-webp/

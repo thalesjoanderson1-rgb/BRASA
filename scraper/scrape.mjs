@@ -29,9 +29,11 @@ const SOURCES = {
   hotperis: () => import('./sources/hotperis.mjs'),
   /* sites WordPress cobertos por um único scraper configurável */
   ...Object.fromEntries(
-    ['vazounudes', 'mulherpelada']
+    ['vazounudes', 'mulherpelada', 'vazadosporno', 'famosasnuas', 'xvideospacks']
       .map((k) => [k, async () => (await import('./sources/wpgen.mjs')).source(k)]),
   ),
+  /* putariaxvideos: OnlyFans / Privacy / CloseFriends (post type `video`) */
+  putariaxvideos: () => import('./sources/putariaxvideos.mjs'),
   /* eromeporn: WAF bloqueia o IPv4 desta máquina e a mídia vive na CDN
    * speed.eromeporn.com — tem scraper próprio (o wpgen não resolve isso) */
   eromeporn: () => import('./sources/eromeporn.mjs'),
@@ -48,6 +50,8 @@ const SOURCES = {
   /* KVS nativo */
   xvideosonly: () => import('./sources/xvideosonly.mjs'),
   tubepussy: () => import('./sources/tubepussy.mjs'),
+  /* fansporno: OnlyFans / Privacy BR — HLS assinado resolvido no proxy local do app */
+  fansporno: () => import('./sources/fansporno.mjs'),
 };
 
 async function main() {

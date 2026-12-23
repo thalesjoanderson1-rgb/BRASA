@@ -1513,6 +1513,119 @@ input, textarea {
   line-height: 1;
 }
 
+.devcode {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 16px;
+  letter-spacing: 0.18em;
+  text-align: center;
+  padding: 10px;
+  border-radius: 9px;
+  background: #0b0b10;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  color: #ffd7d2;
+  cursor: pointer;
+}
+.hintline {
+  margin: -4px 0 4px;
+  font-size: 10px;
+  color: #6d6d85;
+  text-align: center;
+}
+
+/* tela de ativação ao abrir */
+.gate {
+  position: absolute;
+  inset: 0;
+  z-index: 180;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(255, 68, 56, 0.14), transparent 60%),
+    #08080c;
+}
+.gate[hidden] { display: none; }
+
+.gate-card {
+  width: 100%;
+  max-width: 340px;
+  text-align: center;
+}
+.gate-logo { font-size: 26px; font-weight: 800; letter-spacing: 0.14em; margin-bottom: 6px; }
+.gate-logo i { color: var(--accent); font-style: normal; }
+.gate-sub { font-size: 11.5px; color: var(--dim); margin-bottom: 22px; line-height: 1.5; }
+.gate-label { font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: #6d6d85; margin-bottom: 6px; }
+.gate-code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 19px;
+  letter-spacing: 0.2em;
+  padding: 12px;
+  border-radius: 10px;
+  background: #0b0b10;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  color: #ffd7d2;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.gate-hint { font-size: 10px; color: #5f5f76; margin-bottom: 18px; }
+.gate input {
+  width: 100%;
+  height: 46px;
+  text-align: center;
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  border-radius: 10px;
+  background: #0b0b10;
+  border: 1px solid var(--line);
+  color: var(--txt);
+  outline: none;
+  margin-bottom: 10px;
+}
+.gate input:focus { border-color: rgba(255, 255, 255, 0.24); }
+.gate .btn { width: 100%; height: 46px; margin-bottom: 8px; }
+.gate-trial {
+  font-size: 11px;
+  color: #8f8fa3;
+  background: none;
+  padding: 8px;
+  width: 100%;
+}
+.gate-err { font-size: 11px; color: #ff6b5e; min-height: 14px; margin-top: 2px; }
+
+/* anúncio (preroll) */
+.p-ad {
+  position: absolute;
+  left: 14px;
+  bottom: 132px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #cfcfdd;
+}
+.p-ad[hidden] { display: none; }
+#p-ad-time { color: #fff; font-variant-numeric: tabular-nums; }
+#p-ad-skip {
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: #f4f4f8;
+  color: #0a0a10;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+}
+#p-ad-skip[hidden] { display: none; }
+.ad-slot iframe { display: block; }
+
 /* status da conta */
 .dot-on {
   display: inline-block;

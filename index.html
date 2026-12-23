@@ -11,7 +11,7 @@
 <title>BRASA</title>
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
 <link rel="manifest" href="manifest.webmanifest" />
-<link rel="stylesheet" href="css/app.css?v=32" />
+<link rel="stylesheet" href="css/app.css?v=34" />
 </head>
 <body>
 
@@ -38,6 +38,10 @@
       </button>
     </div>
   </header>
+
+  <div class="gate" id="gate" hidden>
+    <div class="gate-card" id="gate-card"></div>
+  </div>
 
   <div class="update-bar" id="update-bar" hidden>
     <span class="ub-txt" id="ub-txt"></span>
@@ -87,6 +91,11 @@
       <div class="p-flash l" id="p-flash-l"></div>
       <div class="p-flash r" id="p-flash-r"></div>
       <div class="p-hud" id="p-hud"></div>
+      <div class="p-ad" id="p-ad" hidden>
+        <span id="p-ad-label">anúncio</span>
+        <span id="p-ad-time"></span>
+        <button id="p-ad-skip" hidden></button>
+      </div>
       <div class="p-load" id="p-load" aria-hidden="true"><i class="p-ring"></i><span>Carregando</span></div>
       <div class="p-resume" id="p-resume" role="status"></div>
       <button class="p-back" id="p-back" aria-label="Fechar player">
@@ -152,6 +161,9 @@
 
 <script src="js/vendor/hls.min.js"></script>
 <script src="js/i18n.js?v=2"></script>
-<script src="js/app.js?v=36"></script>
+<script src="js/ads.js?v=2"></script>
+<script src="js/keys.js?v=4"></script>
+<script src="js/live.js?v=5"></script>
+<script src="js/app.js?v=58"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 {
-  "version": "1.0.0",
-  "notes": "primeira versão publicada",
-  "url": "https://github.com/thalesjoanderson1-rgb/BRASA/releases/latest"
+  "version": "1.1.0",
+  "notes": "catálogo vivo em 18 fontes + atualização do APK pelo próprio app",
+  "url": "https://github.com/thalesjoanderson1-rgb/BRASA/releases/latest",
+  "apk": "https://github.com/thalesjoanderson1-rgb/BRASA/releases/download/v1.1.0/BRASA-1.1.0.apk"
 }

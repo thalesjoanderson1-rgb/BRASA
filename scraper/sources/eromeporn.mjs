@@ -547,14 +547,14 @@ async function phaseThumbs(items, detail, playsRest) {
   let cooldowns = 0;
   const MAX_COOLDOWNS = Number(process.env.EROME_COOLDOWNS) || 10;
   try {
-    await runPool(todo, 8, async (it) => {
+    await runPool(todo, 3, async (it) => {
       const d = gate - Date.now();
       if (d > 0) await sleep(d);
 
       const candidates = [...new Set([it.thumbUrl, ...(it.thumbUrls || []), detail[it.id]?.thumb].filter(Boolean))].slice(0, 3);
       let best = null;
       for (const url of candidates) {
-        const r = await request(url, { ...HEAD, referer: `${SITE}/`, accept: 'image/*,*/*' }, { gapMs: 190, tries: 3, as: 'bytes', soft403: true });
+        const r = await request(url, { ...HEAD, referer: `${SITE}/`, accept: 'image/*,*/*' }, { gapMs: 400, tries: 3, as: 'bytes', soft403: true });
         if (r.status === 403) {
           if (++consec403 >= 8) {
             consec403 = 0;

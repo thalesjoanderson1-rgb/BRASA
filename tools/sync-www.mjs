@@ -13,6 +13,9 @@ const files = [
   ['css/app.css', 'css/app.css'],
   ['js/app.js', 'js/app.js'],
   ['js/i18n.js', 'js/i18n.js'],
+  ['js/ads.js', 'js/ads.js'],
+  ['js/live.js', 'js/live.js'],
+  ['js/keys.js', 'js/keys.js'],
   ['js/vendor/hls.min.js', 'js/vendor/hls.min.js'],
   ['assets/icon.svg', 'assets/icon.svg'],
   ['manifest.webmanifest', 'manifest.webmanifest'],
@@ -48,7 +51,8 @@ async function main() {
 
   const server = process.env.NOVA_DEFAULT_SERVER;
   if (server) {
-    const tag = `<script>try{if(!localStorage.getItem('nova.server'))localStorage.setItem('nova.server','${server}')}catch(e){}</script>\n`;
+    const list = JSON.stringify([server, ...(process.env.NOVA_ALT_SERVERS || '').split(',').map((s) => s.trim()).filter(Boolean)]);
+    const tag = `<script>try{window.BRASA_BOOT={server:${JSON.stringify(server)},servers:${list}};if(!localStorage.getItem('nova.server'))localStorage.setItem('nova.server',${JSON.stringify(server)})}catch(e){}</script>\n`;
     html = html.replace('<script src="native/native.js', tag + '<script src="native/native.js');
     console.log(`servidor padrão injetado: ${server}`);
   }

@@ -24,6 +24,11 @@ const KNOWN = {
   xsafadas: 'X Safadas',
   mixputaria: 'Mix Putaria',
   buceteiro: 'Buceteiro',
+  fansporno: 'Fans Porno',
+  vazadosporno: 'Vazados Porno',
+  famosasnuas: 'Famosas Nuas',
+  xvideospacks: 'Xvideos Packs',
+  putariaxvideos: 'Putaria Xvideos',
 };
 
 const SKIP = new Set(['catalog.json', 'index.json', 'sources.json']);

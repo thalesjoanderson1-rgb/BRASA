@@ -91,6 +91,47 @@ export const SITES = {
     mode: 'sitemap',
     sitemap: 'https://buceteiro.com/sitemap_index.xml',
   },
+  /* OnlyFans / Privacy BR (capa, título, categorias via REST; URL da mídia derivada do slug) */
+  vazadosporno: {
+    label: 'Vazados Porno',
+    site: 'https://vazadosporno.com',
+    workers: 10,
+    playHosts: /^hcdn\d+\.vazadosporno\.com$/i,
+    metaPlay: (post) => {
+      const slug = String(post.link || '').replace(/\/$/, '').split('/').pop();
+      const y = String(post.date || '').slice(0, 4);
+      const m = String(post.date || '').slice(5, 7);
+      return slug && y && m ? `https://hcdn01.vazadosporno.com/_img_/${y}/${m}/${slug}/playlist.m3u8` : null;
+    },
+  },
+  famosasnuas: {
+    label: 'Famosas Nuas',
+    site: 'https://famosasnuas.net',
+    listSite: 'https://www.famosasnuas.net',
+    workers: 10,
+    playHosts: /^cdn\.famosasnuas\.net$/i,
+  },
+  xvideospacks: {
+    label: 'Xvideos Packs',
+    site: 'https://xvideospacks.com',
+    workers: 10,
+    playHosts: /^cdn1\.xvideospacks\.com$/i,
+    /* CDN recusa Origin de browser: toca só pelo proxy local do app (/px/) */
+    mediaProxy: { 'cdn1.xvideospacks.com': 'https://xvideospacks.com/' },
+    metaPlay: (post) => {
+      const slug = String(post.link || '').replace(/\/$/, '').split('/').pop();
+      const y = String(post.date || '').slice(0, 4);
+      return slug && y ? `https://cdn1.xvideospacks.com/${y}/${slug}/playlist.m3u8` : null;
+    },
+  },
+};
+
+const proxyable = (cfg, url = '') => {
+  if (!cfg?.mediaProxy) return false;
+  try {
+    const host = new URL(url).host;
+    return Object.prototype.hasOwnProperty.call(cfg.mediaProxy, host);
+  } catch { return false; }
 };
 
 const cfgOf = (key) => {
@@ -426,7 +467,63 @@ export function source(key) {
     const items = Array.isArray(cached) ? cached : [];
     const info = await readJSON(files.info, {});
     if (info.complete) {
-      console.log(`  metadados em cache: ${items.length} posts`);
+      /* catálogo já completo: checa as páginas mais novas e só anexa o que ainda não existe */
+      const refreshPages = Math.max(1, Number(process.env.WPGEN_REFRESH_PAGES) || (pagesWanted === Infinity ? 4 : pagesWanted));
+      const maps = await loadMaps();
+      const seenR = new Set(items.map((it) => it.id));
+      const fieldsR = ['id', 'date', 'link', 'title', 'excerpt', 'categories', 'tags', 'featured_media', ...(cfg.metaPlay ? ['meta'] : []), ...maps.taxonomies].join(',');
+      const fresh = [];
+      let stop = false;
+
+      for (let p = 1; p <= refreshPages && !stop; p++) {
+        const r = await fetchPage(`${apiOf(cfg)}/posts?per_page=${PER_PAGE}&page=${p}&_fields=${encodeURIComponent(fieldsR)}&orderby=date&order=desc`, HEAD, 250);
+        if (!r.text) break;
+        let posts;
+        try { posts = JSON.parse(r.text); } catch { break; }
+        if (!Array.isArray(posts) || !posts.length) break;
+
+        let novosNaPagina = 0;
+        for (const post of posts) {
+          if (seenR.has(String(post.id))) continue;
+          seenR.add(String(post.id));
+          novosNaPagina++;
+          const genres = (post.categories || []).map((id) => maps.categories[id]).filter(Boolean);
+          const tags = (post.tags || []).map((id) => maps.tags[id]).filter(Boolean);
+          const models = maps.taxonomies.flatMap((tax) => (post[tax] || []).map((id) => maps.models[tax]?.[id])).filter(Boolean);
+          fresh.push({
+            id: String(post.id),
+            title: stripTags(post.title?.rendered || ''),
+            desc: stripTags(post.excerpt?.rendered || ''),
+            date: post.date || null,
+            link: post.link,
+            mid: post.featured_media || null,
+            thumbUrl: null,
+            thumbUrls: [],
+            genres: [...new Set(genres)].slice(0, 5),
+            models: [...new Set(models)].slice(0, 6),
+            tags: [...new Set(tags)].slice(0, 8),
+            play: cfg.metaPlay ? (cfg.metaPlay(post) || null) : null,
+            dur: cfg.metaDuration ? (cfg.metaDuration(post) || null) : null,
+          });
+        }
+        if (!novosNaPagina) stop = true; /* página sem novidade = já alcançou o que havia */
+      }
+
+      if (fresh.length) {
+        items.push(...fresh);
+        const mediaMap = await fetchMedia([...new Set(fresh.map((it) => it.mid).filter(Boolean))]);
+        for (const it of fresh) {
+          if (!it.mid) continue;
+          const m = mediaMap[it.mid];
+          if (!m) continue;
+          it.thumbUrls = m.u;
+          it.thumbUrl = m.u[0] || m.s || null;
+        }
+        info.total = (Number(info.total) || items.length - fresh.length) + fresh.length;
+        await writeJSON(files.meta, items);
+        await writeJSON(files.info, info);
+      }
+      console.log(`  metadados: ${items.length} posts (${fresh.length} novos)`);
       return items;
     }
 
@@ -625,7 +722,7 @@ export function source(key) {
   async function phaseProbe(items, detail) {
     const cache = await readJSON(files.probe, {});
     const urls = [...new Set(items.map((it) => (it.play || detail[it.id]?.play || '')).filter(Boolean))];
-    const pending = urls.filter((u) => cache[u] === undefined);
+    const pending = urls.filter((u) => cache[u] === undefined && !proxyable(cfg, u));
     if (!pending.length) {
       console.log(`  probe em cache: ${urls.length}`);
       return cache;
@@ -663,7 +760,7 @@ export function source(key) {
     for (const it of items) {
       const play = it.play || detail[it.id]?.play || '';
       const p = play && probe[play];
-      if (!p?.ok || p.referer) continue;
+      if (!proxyable(cfg, play) && (!p?.ok || p.referer)) continue;
       try { await fs.access(path.join(thumbDir, `${it.id}.jpg`)); } catch { todo.push(it); }
     }
     console.log(`  thumbs faltando: ${todo.length}`);
@@ -705,16 +802,24 @@ export function source(key) {
       const title = cleanText(it.title);
       if (!titleOK(title)) { skipped.semTitulo++; continue; }
 
-      const play = it.play || detail[it.id]?.play || '';
+      let play = it.play || detail[it.id]?.play || '';
       if (!play) { skipped.semPlay++; continue; }
 
-      const p = probe[play];
-      /* só entra o que toca no app: sem 403/404 e sem depender de referer do site */
-      if (!p?.ok || p.referer) {
-        if (p?.referer) skipped.referenciaBloqueada++;
-        else skipped.playBloqueado++;
-        try { hostsBloqueados[new URL(play).host] = (hostsBloqueados[new URL(play).host] || 0) + 1; } catch {}
-        continue;
+      if (proxyable(cfg, play)) {
+        /* host que recusa Origin de browser: vai pelo proxy local do app (/px/) */
+        try {
+          const u = new URL(play);
+          play = `/px/${u.host}${u.pathname}${u.search}`;
+        } catch { /* mantém a url original */ }
+      } else {
+        const p = probe[play];
+        /* só entra o que toca no app: sem 403/404 e sem depender de referer do site */
+        if (!p?.ok || p.referer) {
+          if (p?.referer) skipped.referenciaBloqueada++;
+          else skipped.playBloqueado++;
+          try { hostsBloqueados[new URL(play).host] = (hostsBloqueados[new URL(play).host] || 0) + 1; } catch {}
+          continue;
+        }
       }
 
       try { await fs.access(path.join(thumbDir, `${it.id}.jpg`)); } catch { skipped.semThumb++; continue; }

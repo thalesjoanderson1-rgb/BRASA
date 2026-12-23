@@ -46,7 +46,8 @@ const SAFE_SEG = /^[A-Za-z0-9._-]+$/;
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', '*');
+  res.setHeader('Access-Control-Allow-Headers', '*, x-brasa-key');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type');
 }
 
@@ -326,6 +327,51 @@ async function proxyVazouxx(req, res, urlPath) {
 
 
 
+/* ---------- autenticação por chave ---------- */
+
+import crypto from 'node:crypto';
+
+const KEY_SECRET = 'BRASA::9f2c71e4a0d84b6e::v3';
+const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const UNLIMITED_DAY = 0xffff;
+const KEY_EPOCH = Date.UTC(2024, 0, 1);
+
+function b32decodeKey(str) {
+  const clean = String(str).toUpperCase().replace(/[^A-Z2-9]/g, '');
+  let bits = 0;
+  let value = 0;
+  const out = [];
+
+  for (const ch of clean) {
+    const idx = KEY_ALPHABET.indexOf(ch);
+    if (idx < 0) return null;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function validKey(raw) {
+  if (!raw) return false;
+  const bytes = b32decodeKey(String(raw).replace(/^brasa-?/i, ''));
+  if (!bytes || bytes.length < 9) return false;
+
+  const payload = bytes.subarray(0, 6);
+  const mac = bytes.subarray(6, 9);
+  const expect = crypto.createHmac('sha256', KEY_SECRET).update(payload).digest().subarray(0, 3);
+
+  for (let i = 0; i < 3; i++) if (mac[i] !== expect[i]) return false;
+
+  const expiryDay = (payload[2] << 8) | payload[3];
+  if (expiryDay === UNLIMITED_DAY) return true;
+
+  return Date.now() < KEY_EPOCH + expiryDay * 86400000;
+}
+
 const feedCache = new Map(); // key -> { mtime, items }
 
 async function catalogSlice(key, offset, limit) {
@@ -391,12 +437,33 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const pathname = decodeURIComponent(url.pathname);
 
+  if (req.method === 'OPTIONS') {
+    cors(res);
+    res.writeHead(204).end();
+    return;
+  }
+
+  if (pathname === '/ping') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+    res.end(JSON.stringify({ app: 'brasa', port: PORT, at: Date.now() }));
+    return;
+  }
+
   if (pathname === '/feed') {
     const key = url.searchParams.get('src') || '';
     const offset = Number(url.searchParams.get('offset')) || 0;
     const limit = Math.min(2000, Math.max(1, Number(url.searchParams.get('limit')) || 200));
 
     if (!/^[a-z0-9_-]{1,24}$/i.test(key)) { res.writeHead(400).end('bad src'); return; }
+
+    /* catálogo exige chave de ativação válida */
+    const license = req.headers['x-brasa-key'] || url.searchParams.get('k') || '';
+    if (!validKey(license)) {
+      cors(res);
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'ativação necessária' }));
+      return;
+    }
 
     const slice = await catalogSlice(key, offset, limit);
     if (!slice) { res.writeHead(404).end('sem catálogo'); return; }
@@ -433,7 +500,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`NOVA → http://127.0.0.1:${PORT}`);
   console.log('proxy: /hls/{uuid}/playlist.m3u8 · /mp4?p={link}');
 });

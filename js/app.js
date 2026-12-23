@@ -11,14 +11,112 @@
   const LS_SAVED = 'nova.saved';
   const LS_PROG = 'nova.progress';
   const LS_SERVER = 'nova.server';
+  const LS_SERVERS = 'nova.servers';
 
-  const SERVER = () => (readText(LS_SERVER) || '').trim().replace(/\/+$/, '');
+  const BOOT = (window.BRASA_BOOT && typeof window.BRASA_BOOT === 'object') ? window.BRASA_BOOT : {};
+
+  const normServer = (v) => String(v || '').trim().replace(/\/+$/, '');
+
+  /* o app é 100% nativo: nada de servidor no PC. resíduos antigos no localStorage são ignorados */
+  const SERVER = () => {
+    try { if (localStorage.getItem(LS_SERVER)) { localStorage.removeItem(LS_SERVER); localStorage.removeItem(LS_SERVERS); } } catch { /* privado */ }
+    return '';
+  };
 
   function readText(key) {
     try { return localStorage.getItem(key) || ''; } catch { return ''; }
   }
 
   const url = (p) => `${SERVER()}${String(p).startsWith('/') ? p : '/' + p}`;
+
+  /* proxy de mídia dentro do app (LocalProxy.java): 127.0.0.1:8791..8795 */
+  let localProxyBase = '';
+  async function findLocalProxy() {
+    if (localProxyBase) return localProxyBase;
+    for (let p = 8791; p <= 8795; p++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${p}/ping`, { cache: 'no-store' });
+        if (r.ok) {
+          const j = await r.json().catch(() => null);
+          if (j && j.local) { localProxyBase = `http://127.0.0.1:${p}`; return localProxyBase; }
+        }
+      } catch { /* porta fechada */ }
+    }
+    return '';
+  }
+  const MEDIA_BASE = () => localProxyBase || SERVER() || '';
+
+  /* ---------- descoberta do servidor (IP do PC muda com DHCP) ---------- */
+
+  function rememberServer(base) {
+    const b = normServer(base);
+    if (!b) return;
+    try { localStorage.setItem(LS_SERVER, b); } catch { /* privado */ }
+    const known = readJSON(LS_SERVERS, []).map(normServer).filter(Boolean);
+    const next = [b, ...known.filter((x) => x !== b)].slice(0, 6);
+    try { localStorage.setItem(LS_SERVERS, JSON.stringify(next)); } catch { /* privado */ }
+  }
+
+  function serverCandidates() {
+    const list = [readText(LS_SERVER), ...readJSON(LS_SERVERS, []), BOOT.server, ...(BOOT.servers || [])];
+    return [...new Set(list.map(normServer).filter(Boolean))];
+  }
+
+  /* ping curto: só responde o nosso servidor */
+  async function pingServer(base, ms = 1400) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(normServer(base) + '/ping', { signal: ctl.signal, cache: 'no-store' });
+      if (!r.ok) return false;
+      const j = await r.json().catch(() => null);
+      return !!(j && j.app === 'brasa');
+    } catch { return false; }
+    finally { clearTimeout(timer); }
+  }
+
+  const subnetOf = (base) => {
+    const m = /^https?:\/\/(\d+\.\d+\.\d+)\.\d+(?::(\d+))?/.exec(normServer(base));
+    return m ? { net: m[1], port: m[2] || '80' } : null;
+  };
+
+  /* varredura do /24 quando o IP do PC mudou */
+  async function sweepSubnet(net, port) {
+    const hosts = [];
+    for (let i = 1; i <= 254; i++) hosts.push(`http://${net}.${i}:${port}`);
+    const probe = async (batch) => {
+      const hits = await Promise.all(batch.map(async (h) => ((await pingServer(h, 700)) ? h : null)));
+      return hits.find(Boolean) || null;
+    };
+    for (let i = 0; i < hosts.length; i += 64) {
+      const found = await probe(hosts.slice(i, i + 64));
+      if (found) return found;
+    }
+    return null;
+  }
+
+  let serverReady = null;
+
+  async function resolveServer(force) {
+    if (serverReady && !force) return serverReady;
+    serverReady = (async () => {
+      const cands = serverCandidates();
+      const hits = await Promise.all(cands.map(async (b) => ((await pingServer(b)) ? b : null)));
+      const good = hits.find(Boolean);
+      if (good) { rememberServer(good); return good; }
+
+      const nets = [...new Set(cands.map(subnetOf).filter(Boolean).map((x) => `${x.net}:${x.port}`))];
+      for (const key of nets) {
+        const [net, port] = key.split(':');
+        const found = await sweepSubnet(net, port);
+        if (found) { rememberServer(found); return found; }
+      }
+      return null;
+    })();
+    const res = await serverReady;
+    if (!res) serverReady = null;
+    return res;
+  }
 
   const state = {
     items: [],
@@ -37,6 +135,9 @@
     heroIndex: 0,
     profile: readJSON('brasa.profile', { name: 'He', color: '#ff4438' }),
     editingProfile: false,
+    key: { ok: false, daysLeft: 0, plan: null },
+    showKeyForm: false,
+    showServerForm: false,
     searchLimit: 60,
     lastView: null,
     searchTimer: null,
@@ -88,10 +189,51 @@
 
   const norm = (s = '') => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+  /* capas em folhas (sprite): thumb = "assets/thumbs/sheet_0000.webp#12" */
+  const SPRITE_N = 10;
+
+  const thumbInfo = (item) => {
+    const t = (item && item.thumb) || '';
+    if (!t) return null;
+    const cut = t.indexOf('#');
+    const path = cut >= 0 ? t.slice(0, cut) : t;
+    const src = /^(https?:|data:)/i.test(path) ? path : url(path);
+    if (cut < 0) return { src, sprite: false, pos: '' };
+    const cell = Number(t.slice(cut + 1)) || 0;
+    const col = cell % SPRITE_N;
+    const row = Math.floor(cell / SPRITE_N);
+    const step = 100 / (SPRITE_N - 1);
+    return { src, sprite: true, pos: `${(col * step).toFixed(2)}% ${(row * step).toFixed(2)}%` };
+  };
+
   const thumbOf = (item) => {
-    const t = item.thumb || '';
-    if (!t) return '';
-    return /^(https?:|data:)/i.test(t) ? t : url(t);
+    const info = thumbInfo(item);
+    return info ? info.src : '';
+  };
+
+  const bgStyle = (info) => {
+    if (!info) return '';
+    const u = `background-image:url('${esc(info.src)}');`;
+    if (!info.sprite) return u;
+    return `${u}background-size:${SPRITE_N * 100}% ${SPRITE_N * 100}%;background-position:${info.pos};background-repeat:no-repeat;`;
+  };
+
+  const artBoxStyle = (el, info) => {
+    if (!el) return;
+    if (!info) {
+      el.style.backgroundImage = 'none';
+      return;
+    }
+    el.style.backgroundImage = `url('${info.src}')`;
+    if (info.sprite) {
+      el.style.backgroundSize = `${SPRITE_N * 100}% ${SPRITE_N * 100}%`;
+      el.style.backgroundPosition = info.pos;
+      el.style.backgroundRepeat = 'no-repeat';
+    } else {
+      el.style.backgroundSize = '';
+      el.style.backgroundPosition = '';
+      el.style.backgroundRepeat = '';
+    }
   };
   const progOf = (item) => state.progress[item.id] || 0;
 
@@ -120,11 +262,13 @@
 
   function cardHTML(item) {
     const p = progOf(item);
-    const thumb = thumbOf(item);
+    const info = thumbInfo(item);
     return `
       <article class="card" data-id="${esc(item.id)}" role="button" tabindex="0" aria-label="${esc(item.title)}">
-        <div class="card-art${thumb ? '' : ' ph'}">
-          ${thumb ? `<img class="card-img" src="${esc(thumb)}" alt="" loading="lazy" decoding="async" draggable="false" />` : ''}
+        <div class="card-art${info ? '' : ' ph'}">
+          ${info ? (info.sprite
+            ? `<div class="card-img ok sprite-img" style="${bgStyle(info)}" aria-hidden="true"></div>`
+            : `<img class="card-img" src="${esc(info.src)}" alt="" loading="lazy" decoding="async" draggable="false" />`) : ''}
           ${item.duration ? `<span class="dur">${fmtDur(item.duration)}</span>` : ''}
           <span class="card-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>
           ${p > 0 ? `<div class="card-bar"><i style="width:${Math.min(100, p * 100).toFixed(0)}%"></i></div>` : ''}
@@ -189,10 +333,10 @@
     if (!list.length) return '';
     const sel = heroSel();
     const item = list[sel];
-    const art = thumbOf(item);
+    const art = thumbInfo(item);
     return `
       <section class="hero" id="hero" aria-label="Destaque">
-        <div class="hero-art" id="hero-art"${art ? ` style="background-image:url('${esc(art)}')"` : ''}></div>
+        <div class="hero-art" id="hero-art"${art ? ` style="${bgStyle(art)}"` : ''}></div>
         <div class="hero-fade"></div>
         <div class="hero-in" id="hero-in">${heroInnerHTML(item)}</div>
         <div class="hero-dots" id="hero-dots">${dotsHTML(list, sel)}</div>
@@ -209,11 +353,12 @@
 
     const sel = heroSel();
     const item = list[sel];
-    const src = thumbOf(item);
+    const info = thumbInfo(item);
+    const src = info ? info.src : '';
 
     art.classList.add('swap');
     const commit = () => {
-      art.style.backgroundImage = src ? `url('${src}')` : 'none';
+      artBoxStyle(art, info);
       requestAnimationFrame(() => art.classList.remove('swap'));
     };
     if (src) {
@@ -272,6 +417,7 @@
       ${heroHTML()}
       ${resume.length ? sectionHTML('Continuar assistindo', `${resume.length}`, stripHTML(resume.slice(0, 20))) : ''}
       ${it.length ? sectionHTML('Novos', `${fmtNum(it.length)}`, stripHTML(it.slice(0, 24))) : ''}
+      ${window.BRASA_ADS?.slot('home') || ''}
       ${modelStrip}
       ${long.length >= 3 ? sectionHTML('Pornô longo', `${long.length}`, stripHTML(long)) : ''}
       ${rows}`;
@@ -486,13 +632,15 @@
         </div>
         <div style="flex:1;min-width:0">
           <div class="profile-name">${esc(state.profile.name)}</div>
-          <div class="profile-tag"><i class="dot-on"></i>${isEN() ? 'local account · active' : 'conta local · ativa'}</div>
+          <div class="profile-tag"><i class="dot-on"></i>${keyStatusText()}</div>
         </div>
         <button class="icon-btn-sq" id="edit-profile" aria-label="Editar perfil" style="flex:0 0 38px;width:38px;height:38px">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M4 17.2V20h2.8L17 9.8 14.2 7 4 17.2zM19.7 7.3a1 1 0 0 0 0-1.4l-1.6-1.6a1 1 0 0 0-1.4 0l-1.3 1.3L18.4 8l1.3-.7z"/></svg>
         </button>
       </div>
       ${state.editingProfile ? profileForm() : ''}
+      ${state.showKeyForm ? keyForm() : ''}
+      ${state.showServerForm ? serverForm() : ''}
       <div class="stats">
         <div class="stat"><b>${fmtNum(state.items.length)}</b><span>VÍDEOS</span></div>
         <div class="stat"><b>${watched}</b><span>ASSISTIDOS</span></div>
@@ -511,6 +659,11 @@
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 4V1L7.5 5.5 12 10V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
           <span style="flex:1">${isEN() ? 'Check for updates' : 'Verificar atualizações'}</span>
           <span class="ver-badge">v${APP_VERSION}</span>
+        </button>
+        <button class="menu-item" id="activate-key">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M14 2a8 8 0 0 0-7.6 10.5L2 17v5h5l4.5-4.4A8 8 0 1 0 14 2zm3 6.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+          <span style="flex:1">${isEN() ? 'Activation key' : 'Ativar chave'}</span>
+          <span class="ver-badge">${state.key && state.key.ok ? '∞' : (isEN() ? 'trial' : 'teste')}</span>
         </button>
         <button class="menu-item" id="refresh">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 6V3L8 7l4 4V8a4 4 0 1 1-4 4H6a6 6 0 1 0 6-6z"/></svg>
@@ -573,10 +726,10 @@
     const saved = state.saved.has(item.id);
     const p = progOf(item);
     const pct = Math.round(p * 100);
-    const thumb = thumbOf(item);
+    const thumb = thumbInfo(item);
 
     $('#sheet-body').innerHTML = `
-      <div class="sheet-hero${thumb ? '' : ' ph'}"${thumb ? ` style="background-image:url('${esc(thumb)}')"` : ''}></div>
+      <div class="sheet-hero${thumb ? '' : ' ph'}"${thumb ? ` style="${bgStyle(thumb)}"` : ''}></div>
       <div class="sheet-in">
         <h2 class="sheet-title" id="sheet-title">${esc(item.title)}</h2>
         <div class="sheet-meta">
@@ -601,6 +754,7 @@
         </div>
         ${pct > 0 ? `<div class="progress-line" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}
         ${item.tags.length ? `<div class="sheet-tags">${item.tags.map((t) => `<span class="tag" style="opacity:.72">#${esc(t)}</span>`).join('')}</div>` : ''}
+        ${window.BRASA_ADS?.slot('sheet') || ''}
       </div>`;
 
     const sheet = $('#sheet');
@@ -622,6 +776,172 @@
     $('#scrim').classList.remove('on');
     if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
     returnFocus = null;
+  }
+
+  /* ---------- chave de ativação ---------- */
+
+  const KEY_STORE = 'brasa.key';
+  const TRIAL_DAYS = 3;
+
+  function deviceSeed() {
+    let seed = '';
+    try { seed = localStorage.getItem('brasa.device') || ''; } catch { /* privado */ }
+    if (!seed) {
+      seed = Array.from(crypto.getRandomValues(new Uint8Array(8)))
+        .map((b) => b.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem('brasa.device', seed); } catch { /* privado */ }
+    }
+    return seed;
+  }
+
+  const trialLeft = () => {
+    let first = 0;
+    try { first = Number(localStorage.getItem('brasa.firstRun') || 0); } catch { /* privado */ }
+    if (!first) {
+      first = Date.now();
+      try { localStorage.setItem('brasa.firstRun', String(first)); } catch { /* privado */ }
+    }
+    return 0; /* sem teste: catálogo exige chave */
+  };
+
+  const authHeaders = () => {
+    let key = '';
+    try { key = localStorage.getItem(KEY_STORE) || ''; } catch { /* privado */ }
+    return key ? { 'x-brasa-key': key } : {};
+  };
+
+  async function loadKey() {
+    let raw = '';
+    try { raw = localStorage.getItem(KEY_STORE) || ''; } catch { /* privado */ }
+    if (!raw) return { ok: false, daysLeft: 0, plan: null };
+    try { const code = await window.BRASA_KEYS.deviceCode(deviceSeed()); return await window.BRASA_KEYS.checkKey(raw, code); } catch { return { ok: false, daysLeft: 0, plan: null }; }
+  }
+
+  async function activateKey(raw) {
+    const code = await window.BRASA_KEYS.deviceCode(deviceSeed());
+    const res = await window.BRASA_KEYS.checkKey(raw, code);
+    if (res.ok) {
+      try { localStorage.setItem(KEY_STORE, String(raw).trim().toUpperCase()); } catch { /* privado */ }
+    }
+    return res;
+  }
+
+  const isUnlocked = () => (state.key && state.key.ok) || trialLeft() > 0;
+
+  function keyStatusText() {
+    if (state.key && state.key.ok) {
+      return isEN() ? 'unlimited access' : 'acesso ilimitado';
+    }
+    const t = trialLeft();
+    return t > 0
+      ? `${isEN() ? 'trial' : 'teste'} · ${t} ${isEN() ? 'days left' : 'dias'}`
+      : (isEN() ? 'inactive · activate a key' : 'inativo · ative uma chave');
+  }
+
+  function keyForm() {
+    return `
+      <div class="pedit">
+        <label>${isEN() ? 'device code' : 'código do aparelho'}</label>
+        <div class="devcode" id="dev-code">…</div>
+        <p class="hintline">${isEN() ? 'send this code to get your key' : 'envie este código para receber a chave'}</p>
+
+        <label for="p-key">${isEN() ? 'activation key' : 'chave de ativação'}</label>
+        <input id="p-key" type="text" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" />
+
+        <div class="pactions">
+          <button class="btn btn-play" id="p-activate">${isEN() ? 'Activate' : 'Ativar'}</button>
+          <button class="btn btn-info" id="p-key-cancel">${isEN() ? 'Cancel' : 'Cancelar'}</button>
+        </div>
+      </div>`;
+  }
+
+  function serverForm() {
+    return `
+      <div class="pedit">
+        <label>${isEN() ? 'server (PC)' : 'servidor (PC)'}</label>
+        <input id="p-server" type="text" maxlength="80" placeholder="http://192.168.0.3:5179" autocomplete="off" spellcheck="false" value="${esc(SERVER())}" />
+        <p class="hintline" id="p-server-msg">${isEN() ? 'same Wi-Fi · auto-detects when the IP changes' : 'mesma rede do PC · acha sozinho se o IP mudar'}</p>
+        <div class="pactions">
+          <button class="btn btn-play" id="p-server-save">${isEN() ? 'Connect' : 'Conectar'}</button>
+          <button class="btn btn-info" id="p-server-auto">${isEN() ? 'Search' : 'Buscar'}</button>
+          <button class="btn btn-info" id="p-server-cancel">${isEN() ? 'Cancel' : 'Cancelar'}</button>
+        </div>
+      </div>`;
+  }
+
+  function fillDeviceCode() {
+    const el = document.getElementById('dev-code');
+    if (!el || !window.BRASA_KEYS) return;
+    window.BRASA_KEYS.deviceCode(deviceSeed()).then((code) => {
+      el.textContent = code;
+      el.onclick = () => {
+        try { navigator.clipboard?.writeText(code); } catch { /* noop */ }
+        toast(isEN() ? 'Code copied' : 'Código copiado');
+      };
+    });
+  }
+
+  function startApp() {
+    load();
+    setTimeout(() => checkUpdate(true), 2500);
+    setTimeout(() => mergeLive(), 3500);
+    window.BRASA_ADS?.init(() => SERVER()).then((on) => { if (on) setTimeout(() => render(), 400); });
+  }
+
+  function openGate() {
+    const gate = $('#gate');
+    const card = $('#gate-card');
+    if (!gate || !card) return;
+
+    const trial = trialLeft();
+
+    card.innerHTML = `
+      <div class="gate-logo">BRASA<i>.</i></div>
+      <div class="gate-sub">${isEN() ? 'activate to unlock the catalog' : 'ative para liberar o catálogo'}</div>
+
+      <div class="gate-label">${isEN() ? 'device code' : 'código do aparelho'}</div>
+      <div class="gate-code" id="g-code">…</div>
+      <div class="gate-hint">${isEN() ? 'tap to copy · send to the seller' : 'toque para copiar · envie para quem vende'}</div>
+
+      <div class="gate-label">${isEN() ? 'activation key' : 'chave de ativação'}</div>
+      <input id="g-key" placeholder="XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" />
+      <div class="gate-err" id="g-err"></div>
+
+      <button class="btn btn-play" id="g-activate">${isEN() ? 'Activate' : 'Ativar'}</button>
+      ${trial > 0 ? `<button class="gate-trial" id="g-trial">${isEN() ? `continue in trial (${trial}d)` : `continuar no teste (${trial} dias)`}</button>` : ''}
+    `;
+
+    gate.hidden = false;
+
+    window.BRASA_KEYS.deviceCode(deviceSeed()).then((code) => {
+      const el = $('#g-code');
+      el.textContent = code;
+      el.onclick = () => {
+        try { navigator.clipboard?.writeText(code); } catch { /* noop */ }
+        el.textContent = isEN() ? 'copied!' : 'copiado!';
+        setTimeout(() => { el.textContent = code; }, 900);
+      };
+    });
+
+    const submit = async () => {
+      const raw = ($('#g-key')?.value || '').trim();
+      const res = await activateKey(raw);
+      if (res.ok) {
+        state.key = res;
+        gate.hidden = true;
+        render();
+        toast(isEN() ? 'Activated' : 'Ativado');
+        startApp();
+      } else {
+        $('#g-err').textContent = res.reason === 'outro aparelho'
+          ? (isEN() ? 'key belongs to another device' : 'chave de outro aparelho')
+          : (isEN() ? 'invalid key' : 'chave inválida');
+      }
+    };
+
+    $('#g-activate').onclick = submit;
+    $('#g-key').addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    $('#g-trial') && ($('#g-trial').onclick = () => { gate.hidden = true; });
   }
 
   /* ---------------- player ---------------- */
@@ -674,7 +994,63 @@
     };
   }
 
-  function openPlayer(id) {
+  async function runPreroll(pre) {
+    const video = $('#p-video');
+    const bar = $('#p-ad');
+    const label = $('#p-ad-label');
+    const time = $('#p-ad-time');
+    const skip = $('#p-ad-skip');
+
+    if (!pre || !pre.url || !bar) return;
+
+    bar.hidden = false;
+    label.textContent = isEN() ? 'ad' : 'anúncio';
+    skip.hidden = true;
+    skip.textContent = isEN() ? 'skip' : 'pular';
+    time.textContent = '0s';
+
+    let sec = 0;
+    const counter = setInterval(() => {
+      sec += 1;
+      time.textContent = `${sec}s`;
+      if (sec >= (pre.skipAfter || 5) && skip.hidden) skip.hidden = false;
+    }, 1000);
+
+    video.src = pre.url;
+    video.play().catch(() => {});
+
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearInterval(counter);
+        clearTimeout(guard);
+        bar.hidden = true;
+        skip.hidden = true;
+        video.onended = null;
+        video.onerror = null;
+        skip.onclick = null;
+        video.pause();
+        video.removeAttribute('src');
+        resolve();
+      };
+
+      const guard = setTimeout(finish, 25000);
+      video.onended = finish;
+      video.onerror = finish;
+      skip.onclick = finish;
+    });
+  }
+
+  async function openPlayer(id) {
+    if (!isUnlocked()) {
+      toast(isEN() ? 'Activate a key to play' : 'Ative uma chave para assistir');
+      state.view = 'profile';
+      state.showKeyForm = true;
+      render();
+      return;
+    }
     const item = state.items.find((x) => x.id === id);
     if (!item) return;
 
@@ -696,8 +1072,8 @@
     el.classList.remove('hideui', 'fs', 'loading');
     el.setAttribute('aria-hidden', 'false');
 
-    const thumb = thumbOf(item);
-    $('#p-art').style.backgroundImage = thumb ? `url('${thumb}')` : 'none';
+    const thumb = thumbInfo(item);
+    artBoxStyle($('#p-art'), thumb);
     $('#p-title').textContent = item.title;
     $('#p-tag').textContent = (item.primary || item.source || '').toUpperCase();
 
@@ -716,8 +1092,9 @@
     video.volume = 1;
     video.muted = false;
 
+    await findLocalProxy();
     const src = item.play || (item.streamId ? `/hls/${item.streamId}/playlist.m3u8` : '');
-    const full = /^https?:/i.test(src) ? src : url(src);
+    const full = /^https?:/i.test(src) ? src : (MEDIA_BASE() + src);
     const isHls = /\.m3u8(\?|$)/.test(full);
 
     video.pause();
@@ -746,6 +1123,11 @@
     $('#p-buf').style.width = '0%';
 
     if (isHls && window.Hls && Hls.isSupported()) {
+      /* preroll antes do conteúdo (se ligado no ads.json) */
+      if (window.BRASA_ADS?.isOn?.()) {
+        const pre = await window.BRASA_ADS.preroll();
+        if (pre) await runPreroll(pre);
+      }
       P.hls = new Hls({
         maxBufferLength: 24,
         maxMaxBufferLength: 40,
@@ -1220,8 +1602,8 @@
   let lastUpdate = null;
 
   const UPDATE_URLS = [
-    'data/version.json',
     'https://raw.githubusercontent.com/thalesjoanderson1-rgb/BRASA/main/data/version.json',
+    'data/version.json',
   ];
 
   async function checkUpdate(silent) {
@@ -1262,8 +1644,10 @@
 
   function openUpdate() {
     if (!lastUpdate) return;
-    const target = lastUpdate.url || lastUpdate.apk;
+    const target = lastUpdate.apk || lastUpdate.url;
     if (!target) { toast(isEN() ? 'No download link' : 'Sem link de download'); return; }
+    /* APK direto: o DownloadListener nativo baixa e abre o instalador */
+    if (/\.apk($|\?)/i.test(target)) { location.href = target; return; }
     try { window.open(target, '_system'); } catch { location.href = target; }
   }
 
@@ -1457,9 +1841,90 @@
         return;
       }
 
+      if (e.target.closest('#server-cfg')) {
+        state.showServerForm = true;
+        state.showKeyForm = false;
+        state.editingProfile = false;
+        render();
+        setTimeout(() => $('#p-server')?.focus(), 120);
+        return;
+      }
+
+      if (e.target.closest('#p-server-cancel')) {
+        state.showServerForm = false;
+        render();
+        return;
+      }
+
+      if (e.target.closest('#p-server-save')) {
+        const raw = normServer($('#p-server')?.value);
+        const msg = $('#p-server-msg');
+        if (!raw) { if (msg) msg.textContent = isEN() ? 'type the address' : 'digite o endereço'; return; }
+        if (msg) msg.textContent = isEN() ? 'testing…' : 'testando…';
+        const base = raw.includes('://') ? raw : `http://${raw}`;
+        pingServer(base, 3000).then((ok) => {
+          if (!ok) { if (msg) msg.textContent = isEN() ? 'no answer at that address' : 'sem resposta nesse endereço'; return; }
+          rememberServer(base);
+          serverReady = Promise.resolve(base);
+          state.showServerForm = false;
+          render();
+          toast(isEN() ? 'Server connected' : 'Servidor conectado');
+          load(true);
+        });
+        return;
+      }
+
+      if (e.target.closest('#p-server-auto')) {
+        const msg = $('#p-server-msg');
+        if (msg) msg.textContent = isEN() ? 'searching…' : 'procurando…';
+        resolveServer(true).then((base) => {
+          if (!base) { if (msg) msg.textContent = isEN() ? 'PC not found on this network' : 'PC não encontrado nesta rede'; return; }
+          state.showServerForm = false;
+          render();
+          toast(isEN() ? 'Found' : 'Encontrado');
+          load(true);
+        });
+        return;
+      }
+
+      if (e.target.closest('#activate-key')) {
+        state.showKeyForm = true;
+        state.editingProfile = false;
+        render();
+        setTimeout(() => { fillDeviceCode(); $('#p-key')?.focus(); }, 120);
+        return;
+      }
+
+      if (e.target.closest('#p-key-cancel')) {
+        state.showKeyForm = false;
+        render();
+        return;
+      }
+
+      if (e.target.closest('#p-activate')) {
+        const raw = ($('#p-key')?.value || '').trim();
+        activateKey(raw).then((res) => {
+          if (res.ok) {
+            state.key = res;
+            state.showKeyForm = false;
+            render();
+            toast(isEN() ? `Activated · ${res.plan}` : `Ativado · ${res.plan}`);
+          } else {
+            toast(isEN() ? 'Invalid key' : 'Chave inválida');
+          }
+        });
+        return;
+      }
+
       if (e.target.closest('#check-update')) { checkUpdate(false); return; }
 
-      if (e.target.closest('#refresh')) { load(true); return; }
+      if (e.target.closest('#refresh')) {
+        (async () => {
+          try { const live = await window.BRASA_LIVE?.sync(true); if (Array.isArray(live)) toast(isEN() ? 'Checking new videos…' : 'Buscando vídeos novos…'); } catch { /* segue */ }
+          await load(true);
+        })();
+        return;
+      }
 
       if (e.target.closest('#retry')) { load(true); return; }
 
@@ -1744,7 +2209,7 @@
       while (offset < total) {
         let pack;
         try {
-          const r = await fetch(url(`/feed?src=${encodeURIComponent(s.key)}&offset=${offset}&limit=${CHUNK_BG}`));
+          const r = await fetch(url(`/feed?src=${encodeURIComponent(s.key)}&offset=${offset}&limit=${CHUNK_BG}`), { headers: authHeaders() });
           if (!r.ok) break;
           pack = await r.json();
         } catch { break; }
@@ -1783,6 +2248,18 @@
     document.getElementById('cat-status')?.remove();
   }
 
+  async function loadBundledCatalog() {
+    try {
+      const r = await fetch('data/catalog.bin', { cache: 'force-cache' });
+      if (!r.ok || !r.body) return null;
+      if (typeof DecompressionStream === 'undefined') return null;
+      const stream = r.body.pipeThrough(new DecompressionStream('gzip'));
+      const text = await new Response(stream).text();
+      const arr = JSON.parse(text);
+      return Array.isArray(arr) ? arr : null;
+    } catch { return null; }
+  }
+
   async function load(force) {
     const screen = $('#screen');
     const first = !state.items.length;
@@ -1794,24 +2271,13 @@
     }
 
     try {
-      const bust = force ? '?t=' + Date.now() : '';
-
-      let list = null;
+      /* manifesto (fontes + categorias) — vai junto no APK */
+      let manifest = null;
       try {
-        const r = await fetch(url('data/sources.json') + '?v=3' + (force ? '&t=' + Date.now() : ''));
-        if (r.ok) {
-          const j = await r.json();
-          if (Array.isArray(j.sources) && j.sources.length) list = j.sources;
-        }
-      } catch { /* manifesto indisponível */ }
-
-      if (!list) {
-        list = [
-          { key: 'xv', label: 'Xvideos', file: 'data/xv.json', count: 0 },
-          { key: 'clube', label: 'Clube', file: 'data/clube.json', count: 0 },
-          { key: 'hotperis', label: 'HotPeris', file: 'data/hotperis.json', count: 0 },
-        ];
-      }
+        const r = await fetch('data/sources.json', { cache: 'force-cache' });
+        if (r.ok) manifest = await r.json();
+      } catch { /* sem manifesto */ }
+      const list = (manifest && Array.isArray(manifest.sources)) ? manifest.sources : [];
 
       state.sources = Object.fromEntries(list.map((s) => [s.key, s.label || s.key]));
 
@@ -1823,66 +2289,100 @@
         }
       }
 
-      const seen = new Set();
-      state.seen = seen;
-      state.chainStarted = false;
-      const items = [];
-      const offsets = new Map();
-
-      const firsts = await Promise.allSettled(
-        list.map(async (s) => {
-          const r = await fetch(url(`/feed?src=${encodeURIComponent(s.key)}&offset=0&limit=${CHUNK}`) + bust);
-          if (!r.ok) return { key: s.key, items: [], total: 0 };
-          const j = await r.json();
-          return { key: s.key, items: j.items || [], total: Number(j.total) || 0 };
-        })
-      );
-
-      for (const res of firsts) {
-        if (res.status !== 'fulfilled') continue;
-        const { key, items: chunk } = res.value;
-        offsets.set(key, chunk.length);
-        for (const raw of chunk) {
-          const it = normalizeItem(raw, key);
+      /* 1) catálogo completo embutido no APK (não precisa de servidor) */
+      const bundled = await loadBundledCatalog();
+      if (bundled) {
+        const seen = new Set();
+        state.seen = seen;
+        state.chainStarted = false;
+        const items = [];
+        for (const raw of bundled) {
+          const it = normalizeItem(raw, raw.source);
           if (!it || seen.has(it.id)) continue;
           seen.add(it.id);
           items.push(it);
         }
+        /* vídeos novos puxados no próprio aparelho (live.js) entram junto */
+        try {
+          for (const raw of (window.BRASA_LIVE?.items?.() || [])) {
+            const it = normalizeItem(raw, raw.source);
+            if (!it || seen.has(it.id)) continue;
+            seen.add(it.id);
+            items.push(it);
+          }
+        } catch { /* sem live */ }
+
+        if (!items.length) throw new Error('catálogo vazio');
+
+        sortItems(items);
+        state.items = items;
+        rebuildIndexes(items, catMap);
+        render();
+        startHero();
+        if (force) toast(`${fmtNum(items.length)} ${isEN() ? 'videos loaded' : 'vídeos carregados'}`);
+        return;
       }
+
+      /* 2) fallback: pacote offline (versões antigas / sem WebView moderno) */
+      const seen = new Set();
+      state.seen = seen;
+      state.chainStarted = false;
+      const items = [];
+      try {
+        const r = await fetch('data/offline.json', { cache: 'force-cache' });
+        if (r.ok) {
+          const off = await r.json();
+          for (const raw of off.items || []) {
+            const it = normalizeItem(raw, 'offline');
+            if (!it || seen.has(it.id)) continue;
+            seen.add(it.id);
+            items.push(it);
+          }
+        }
+      } catch { /* sem pacote */ }
 
       if (!items.length) throw new Error('catálogo vazio');
 
       sortItems(items);
       state.items = items;
       rebuildIndexes(items, catMap);
-
       render();
       startHero();
-      if (force) toast(`${fmtNum(items.length)} ${isEN() ? 'videos loaded' : 'vídeos carregados'}`);
-
-      const rest = list.filter((s) => (offsets.get(s.key) || 0) < (Number(s.count) || 0));
-      if (rest.length) {
-        state.loadingCatalog = true;
-        loadRemaining(rest, seen, offsets);
-      }
     } catch (err) {
-      if (state.items.length) {
-        toast('Não deu pra recarregar o catálogo');
-        render();
-        return;
-      }
       screen.innerHTML = `
         <div class="empty" style="padding-top:90px">
           <div class="empty-ic">
             <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 3 1.5 21h21L12 3zm0 5.2 6.6 11.3H5.4L12 8.2M11 11v4h2v-4h-2zm0 5v2h2v-2h-2z"/></svg>
           </div>
           <b>Catálogo não carregou</b>
-          <p>Confere se o servidor está rodando.</p>
-          <p style="margin-top:10px;color:#83839a;font-size:11px">roda <code>node server.mjs</code> na pasta do app</p>
           <p style="color:#6d6d86;font-size:10.5px;margin-top:10px">${esc(String(err.message || err))}</p>
           <button class="btn btn-info" id="retry" style="margin-top:18px;height:42px;padding:0 18px">Tentar de novo</button>
         </div>`;
     }
+  }
+
+  /* catálogo vivo: vídeos novos puxados direto da fonte, dentro do app */
+  async function mergeLive() {
+    if (!window.BRASA_LIVE) return;
+    try {
+      const live = await window.BRASA_LIVE.sync();
+      if (!Array.isArray(live) || !live.length) return;
+
+      let added = 0;
+      for (const raw of live) {
+        const it = normalizeItem(raw, raw.source);
+        if (!it || state.seen.has(it.id)) continue;
+        state.seen.add(it.id);
+        state.items.push(it);
+        added++;
+      }
+
+      if (added) {
+        sortItems(state.items);
+        rebuildIndexes(state.items, null);
+        if (!$('#player')?.classList.contains('on') && !$('#sheet')?.classList.contains('on')) render();
+      }
+    } catch { /* sem rede, segue o catálogo do servidor */ }
   }
 
   function clockWidget() {
@@ -1921,6 +2421,12 @@
     window.addEventListener('resize', fitDevice);
     bindNav();
     bindGestures();
+    loadKey().then((k) => {
+      state.key = k;
+      if (!k.ok) { openGate(); return; }
+      if (state.view === 'profile') render();
+      startApp();
+    });
     $('#ub-go').onclick = openUpdate;
     $('#ub-x').onclick = () => {
       $('#update-bar').hidden = true;
@@ -1929,8 +2435,6 @@
       }
     };
 
-    load();
-    setTimeout(() => checkUpdate(true), 2500);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && P.item) saveProgress();
     });
